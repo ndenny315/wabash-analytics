@@ -1,6 +1,6 @@
 # Wabash Dynamics: Source Database Design
 
-This document describes the design of the simulated plant/ERP database that feeds my analytics platform. It lists the entities I'm modeling, how they relate, and the design decisions I made along the way. It's version 0.1, so I expect to revise it as I build the data generator and discover what doesn't work.
+This document describes the design of the simulated plant/ERP database that feeds my analytics platform. It lists the entities I'm modeling, how they relate, and the design decisions I made along the way. It's version 0.2, so I expect to revise it as I build the data generator and discover what doesn't work.
 
 The source database is intentionally **normalized and transactional**, the way a real plant system would be. The star schema used for reporting is a separate design, and dbt will build it from these tables.
 
@@ -400,6 +400,9 @@ I'll log each of these in `docs/planted_patterns.md` as I implement it, so I can
 ## 6. Open questions
 
 1. Should `work_order` also cover repair work, or stay production-only with repairs handled solely in `repair_order`? For now I'm keeping them separate. This decision affects the shape of `fct_repair_orders`, so I want it settled before I write the generator.
+- I'll keep them separate. It keeps fct_repair_orders clean and the generator simpler.
 2. Should I add a soft-delete flag (`is_deleted`) alongside `modified_date` so I can test delete handling in the incremental loads?
+- add is_deleted to Tier 1 tables.
 3. How many years of history, and roughly how many serial numbers per year? This drives row counts and warehouse cost.
+- 3 years of history, roughly 5,000 to 8,000 serial numbers per year across the sites. That is enough to make the planted patterns statistically visible, yet small enough for free-tier warehouse costs.
 4. Once this is stable, I'll design the target star schema and cross-check each fact table's grain against this ERD.
