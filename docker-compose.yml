@@ -1,0 +1,20 @@
+services:
+  sqlserver:
+    image: mcr.microsoft.com/mssql/server:2022-latest
+    container_name: wabash-sqlserver
+    restart: unless-stopped
+    environment:
+      ACCEPT_EULA: "Y"
+      MSSQL_PID: "Developer"
+      # Read from the .env file next to this file (never commit .env)
+      MSSQL_SA_PASSWORD: ${MSSQL_SA_PASSWORD}
+    ports:
+      - "1433:1433"
+    volumes:
+      # Database files persist here, so data survives container restarts
+      - sqlserver_data:/var/opt/mssql
+      # The sql/ folder is visible inside the container at /sql (read-only)
+      - ./sql:/sql:ro
+
+volumes:
+  sqlserver_data:
