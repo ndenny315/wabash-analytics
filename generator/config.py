@@ -11,34 +11,44 @@ from datetime import date
 # ---------------------------------------------------------------------------
 DEFAULT_SEED = 42
 
-# 3 years of history (source_erd.md, open question 3).
-# GUESS: 36 full months ending the month before this generator was written.
-START_DATE = date(2023, 12, 1)
-END_DATE = date(2026, 11, 30)
+# Time model. The generator simulates one fixed timeline from START_DATE to
+# SIM_END, then slices it by the day each row was keyed in (created_date) or
+# changed (modified_date):
+#   backfill --through D   everything in the source system as of the end of day D
+#   tick --date D          only the rows inserted or changed on day D
+# Because the timeline never changes, backfill(D1) plus ticks D1+1 .. D2 gives
+# exactly backfill(D2).
+START_DATE = date(2023, 12, 1)          # first day of history (3 years, source_erd.md Q3)
+HISTORY_END = date(2026, 11, 30)        # 36 full months; the doc's numbers use this
+BACKFILL_THROUGH = date(2026, 9, 30)    # default backfill cutoff; ticks pick up from here
+SIM_END = date(2027, 12, 31)            # last day a tick can be generated for
 
 # ---------------------------------------------------------------------------
 # Sites. Four logical sources in one physical database (source_erd.md, decision 7).
 # po_format: how each site's ERP formats PO numbers ("systems disagree" story).
 # date_format: how order_date is stored as text (Hamburg DD.MM.YYYY, others MM/DD/YYYY).
 # part_format: how each site writes part numbers (DQ, see DIRTY DATA below).
+# utc_offset: hours to add to local time to get UTC. Work happens in local time,
+#   but created_date / modified_date are UTC like SYSUTCDATETIME().
+#   GUESS: standard-time offsets all year (no daylight saving).
 # ---------------------------------------------------------------------------
 SITES = [
     dict(site_code="CHI", site_name="Chicago Plant", city="Chicago", country="USA",
          currency_code="USD", timezone="America/Chicago",
          po_format="PO-{yy}-{seq:05d}", date_format="%m/%d/%Y", part_format="dashed",
-         po_volume=1.0),
+         utc_offset=6, po_volume=1.0),
     dict(site_code="WIC", site_name="Wichita Repair Center", city="Wichita", country="USA",
          currency_code="USD", timezone="America/Chicago",
          po_format="WIC{seq:06d}", date_format="%m/%d/%Y", part_format="dashed",
-         po_volume=0.6),
+         utc_offset=6, po_volume=0.6),
     dict(site_code="QUE", site_name="Queretaro Plant", city="Queretaro", country="Mexico",
          currency_code="MXN", timezone="America/Mexico_City",
          po_format="QUE/PO/{seq:05d}", date_format="%m/%d/%Y", part_format="spaced",
-         po_volume=0.8),
+         utc_offset=6, po_volume=0.8),
     dict(site_code="HAM", site_name="Hamburg Plant", city="Hamburg", country="Germany",
          currency_code="EUR", timezone="Europe/Berlin",
          po_format="45{seq:08d}", date_format="%d.%m.%Y", part_format="compact_lower",
-         po_volume=0.8),
+         utc_offset=-1, po_volume=0.8),
 ]
 
 # GUESS: fixed FX for converting a USD base price into the site's currency.
@@ -207,13 +217,16 @@ DIRTY_DATA = True
 #   compact_lower: mch1001   (HAM)
 
 # Suppliers entered twice. From start_date, the named site's POs use the
-# duplicate row instead of the original.
-# (original code, duplicate code, duplicate name, site, start_date)
+# duplicate row instead of the original. If retired is set, someone spots the
+# duplicate that day, soft-deletes it (is_deleted = 1) and the site goes back
+# to the original row. Old POs still point at the deleted row.
+# (original code, duplicate code, duplicate name, site, start_date, retired)
 SUPPLIER_DUPLICATES = [
-    ("SUP-1001", "RIDG-01", "RIDGELINE PRECISION MACH.", "WIC", date(2024, 9, 1)),
-    ("SUP-1003", "SUP-1003", "Northfield Fastener Company", "QUE", date(2024, 4, 15)),
-    ("SUP-1015", "HPT-4410", "Hanseatische Praezisionsteile", "CHI", date(2025, 6, 2)),
-    ("SUP-1022", "SUP-1022B", "Blue Water Electronic Assemblies Inc", "CHI", date(2025, 1, 6)),
+    ("SUP-1001", "RIDG-01", "RIDGELINE PRECISION MACH.", "WIC", date(2024, 9, 1), None),
+    ("SUP-1003", "SUP-1003", "Northfield Fastener Company", "QUE", date(2024, 4, 15), None),
+    ("SUP-1015", "HPT-4410", "Hanseatische Praezisionsteile", "CHI", date(2025, 6, 2), None),
+    ("SUP-1022", "SUP-1022B", "Blue Water Electronic Assemblies Inc", "CHI", date(2025, 1, 6),
+     date(2026, 10, 20)),
 ]
 
 # inspection.result written outside the accepted set (pass / fail / rework).
@@ -231,3 +244,23 @@ NULL_INSPECTOR_PROB = 0.02
 # after the goods arrived, so created_date is well after received_date.
 LATE_ARRIVING_PROB = 0.02
 LATE_ARRIVING_DAYS = (10, 75)
+
+# ---------------------------------------------------------------------------
+# CHANGES OVER TIME. These make rows change after they are inserted, so the
+# incremental loads (modified_date watermark) and dbt snapshots have work to do.
+# ---------------------------------------------------------------------------
+# Supplier qualification_status changes (original supplier row only; the
+# RIDG-01 duplicate is not updated, which is realistic). Quality reacts to the
+# Ridgeline climb late, after the default backfill cutoff, so the change history
+# arrives through daily ticks and a dbt snapshot can capture it.
+SUPPLIER_STATUS_CHANGES = [
+    ("SUP-1001", date(2026, 10, 12), "conditional"),
+    ("SUP-1001", date(2026, 11, 16), "probation"),
+]
+# Random payment_terms changes on original supplier rows, per calendar year.
+PAYMENT_TERMS_CHANGES_PER_YEAR = 3
+
+# POs entered in error: a buyer keys a PO, notices the mistake a few days later
+# and soft-deletes the PO and its lines (is_deleted = 1). They never get receipts.
+ERROR_PO_PROB = 0.01
+ERROR_PO_DELETE_AFTER_DAYS = (1, 5)

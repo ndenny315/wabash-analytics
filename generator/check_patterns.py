@@ -1,7 +1,7 @@
 """Check that the planted patterns show up in the generated CSVs.
 
 Usage (from the repo root):
-    python generator/check_patterns.py                 # reads generator/output/
+    python generator/check_patterns.py                 # reads generator/output/backfill/
     python generator/check_patterns.py --out somewhere/
 
 Pattern 1 (supplier defect rate climbs): prints, per quarter, the share of
@@ -23,9 +23,10 @@ from pathlib import Path
 import config as cfg
 
 
-def read(out: Path, table: str) -> list[dict]:
+def read(out: Path, table: str, keep_deleted: bool = False) -> list[dict]:
+    """Rows of one table. Soft-deleted rows are left out unless keep_deleted is set."""
     with open(out / f"{table}.csv", newline="", encoding="utf-8") as f:
-        return list(csv.DictReader(f))
+        return [r for r in csv.DictReader(f) if keep_deleted or r["is_deleted"] != "1"]
 
 
 def quarter(iso_date: str) -> str:
@@ -35,14 +36,15 @@ def quarter(iso_date: str) -> str:
 
 def main() -> None:
     ap = argparse.ArgumentParser()
-    ap.add_argument("--out", type=Path, default=Path(__file__).parent / "output")
+    ap.add_argument("--out", type=Path, default=Path(__file__).parent / "output" / "backfill")
     args = ap.parse_args()
 
     # Answer key: fold duplicate supplier rows back into the original supplier.
     dup_to_orig = {(d[1], d[2]): d[0] for d in cfg.SUPPLIER_DUPLICATES}
     supplier_code = {r["supplier_id"]: dup_to_orig.get((r["supplier_code"], r["supplier_name"]),
                                                        r["supplier_code"])
-                     for r in read(args.out, "supplier")}
+                     # a soft-deleted duplicate supplier is still named on its old POs
+                     for r in read(args.out, "supplier", keep_deleted=True)}
     po_supplier = {r["po_id"]: supplier_code[r["supplier_id"]] for r in read(args.out, "purchase_order")}
     line_supplier = {r["po_line_id"]: po_supplier[r["po_id"]] for r in read(args.out, "purchase_order_line")}
     receipts = {r["receipt_id"]: r for r in read(args.out, "receipt")}
