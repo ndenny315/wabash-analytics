@@ -224,3 +224,9 @@ __marimo__/
 
 # Generated source data (rebuild with: python generator/generate.py)
 generator/output/
+
+# Cloud credentials: keep service-account keys outside the repo; this is a safety net
+*.gcp-key.json
+gcp-key*.json
+wabash-analytics-*.json
+.secrets/
