@@ -62,3 +62,24 @@ ELSE
 ROLLBACK TRANSACTION;
 PRINT 'Smoke test finished. All test rows were rolled back.';
 GO
+
+-- Test 5: the extract login (05_security.sql) can read but not write
+BEGIN TRANSACTION;
+EXECUTE AS USER = 'wabash_extract';
+BEGIN TRY
+    DECLARE @n INT = (SELECT COUNT(*) FROM dbo.supplier);
+    PRINT 'PASS: wabash_extract can read';
+END TRY
+BEGIN CATCH
+    PRINT 'FAIL: wabash_extract cannot read (' + ERROR_MESSAGE() + ')';
+END CATCH
+BEGIN TRY
+    INSERT INTO dbo.defect_code (defect_code, category) VALUES ('ZZ-TEST', 'cosmetic');
+    PRINT 'FAIL: wabash_extract was allowed to insert';
+END TRY
+BEGIN CATCH
+    PRINT 'PASS: wabash_extract cannot write';
+END CATCH
+REVERT;
+IF @@TRANCOUNT > 0 ROLLBACK TRANSACTION;
+GO
