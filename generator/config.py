@@ -1,0 +1,192 @@
+"""Settings and reference data for the Wabash Dynamics source-data generator.
+
+Everything a person might want to tune lives here. Lines marked GUESS are
+first-version choices that have not been confirmed yet; change them freely.
+"""
+
+from datetime import date
+
+# ---------------------------------------------------------------------------
+# Run settings
+# ---------------------------------------------------------------------------
+DEFAULT_SEED = 42
+
+# 3 years of history (source_erd.md, open question 3).
+# GUESS: 36 full months ending the month before this generator was written.
+START_DATE = date(2023, 12, 1)
+END_DATE = date(2026, 11, 30)
+
+# ---------------------------------------------------------------------------
+# Sites. Four logical sources in one physical database (source_erd.md, decision 7).
+# GUESS: the sites themselves. Hamburg and a MXN site come from the ERD doc;
+# the rest are invented.
+# po_format: how each site's ERP formats PO numbers ("systems disagree" story).
+# date_format: how order_date is stored as text (Hamburg DD.MM.YYYY, others MM/DD/YYYY).
+# ---------------------------------------------------------------------------
+SITES = [
+    dict(site_code="WAB", site_name="Wabash Main Plant", city="Wabash", country="USA",
+         currency_code="USD", timezone="America/Indiana/Indianapolis",
+         po_format="PO-{yy}-{seq:05d}", date_format="%m/%d/%Y", po_volume=1.0),
+    dict(site_code="WIC", site_name="Wichita Repair Center", city="Wichita", country="USA",
+         currency_code="USD", timezone="America/Chicago",
+         po_format="WIC{seq:06d}", date_format="%m/%d/%Y", po_volume=0.6),
+    dict(site_code="QRO", site_name="Queretaro Plant", city="Queretaro", country="Mexico",
+         currency_code="MXN", timezone="America/Mexico_City",
+         po_format="QRO/PO/{seq:05d}", date_format="%m/%d/%Y", po_volume=0.8),
+    dict(site_code="HAM", site_name="Hamburg Plant", city="Hamburg", country="Germany",
+         currency_code="EUR", timezone="Europe/Berlin",
+         po_format="45{seq:08d}", date_format="%d.%m.%Y", po_volume=0.8),
+]
+
+# GUESS: fixed FX for converting a USD base price into the site's currency.
+# fx_rate is a Tier 2 table, so no daily rates yet.
+FX_FROM_USD = {"USD": 1.0, "MXN": 18.0, "EUR": 0.92}
+
+# ---------------------------------------------------------------------------
+# Work centers. Incoming inspection needs a work_center_id.
+# GUESS: receiving inspection is a "test"-type work center at every site,
+# since wc_type has no "inspection" value. The other centers are created now
+# so later slices (work orders, repairs) can use them.
+# ---------------------------------------------------------------------------
+WORK_CENTERS = [
+    # (wc_code, wc_name, wc_type, rated_hours_per_day)
+    ("RCV-INSP", "Receiving Inspection", "test", 16.0),
+    ("MACH-01", "CNC Machining Cell 1", "machining", 20.0),
+    ("MACH-02", "CNC Machining Cell 2", "machining", 20.0),
+    ("ASSY-01", "Final Assembly", "assembly", 16.0),
+    ("ELEC-01", "Electronics Assembly", "electronics", 16.0),
+    ("TEST-01", "Functional Test", "test", 16.0),
+]
+SITE_EXTRA_WORK_CENTERS = {
+    "WIC": [("REP-01", "Repair and Overhaul Bay", "repair", 16.0)],
+    "HAM": [("REP-01", "Repair and Overhaul Bay", "repair", 16.0)],
+}
+
+# ---------------------------------------------------------------------------
+# Suppliers. All names are invented.
+# commodity decides which parts a supplier can sell.
+# base_defect_prob: chance that a receipt contains any defects (no trend).
+# ---------------------------------------------------------------------------
+SUPPLIERS = [
+    # code, name, country, currency, commodity, base_defect_prob
+    ("SUP-1001", "Ridgeline Precision Machining", "USA", "USD", "machined", 0.05),
+    ("SUP-1002", "Calloway Forge and Casting", "USA", "USD", "forging", 0.06),
+    ("SUP-1003", "Northfield Fastener Co.", "USA", "USD", "fastener", 0.03),
+    ("SUP-1004", "Brennan Hydraulics", "USA", "USD", "hydraulic", 0.05),
+    ("SUP-1005", "Tri-County Seal and Gasket", "USA", "USD", "seal", 0.04),
+    ("SUP-1006", "Kestrel Electronics", "USA", "USD", "electronic", 0.04),
+    ("SUP-1007", "Halvorsen Bearing Works", "USA", "USD", "bearing", 0.03),
+    ("SUP-1008", "Summit Wire and Cable", "USA", "USD", "harness", 0.05),
+    ("SUP-1009", "Ostrander Aero Machining", "USA", "USD", "machined", 0.06),
+    ("SUP-1010", "Prairie Composite Structures", "USA", "USD", "composite", 0.07),
+    ("SUP-1011", "Aceros Industriales del Bajio", "Mexico", "MXN", "forging", 0.07),
+    ("SUP-1012", "Maquinados Precisos de Queretaro", "Mexico", "MXN", "machined", 0.06),
+    ("SUP-1013", "Tornilleria Norte", "Mexico", "MXN", "fastener", 0.04),
+    ("SUP-1014", "Arneses Electricos Celaya", "Mexico", "MXN", "harness", 0.06),
+    ("SUP-1015", "Hanseatische Praezisionsteile GmbH", "Germany", "EUR", "machined", 0.03),
+    ("SUP-1016", "Elbtal Hydraulik GmbH", "Germany", "EUR", "hydraulic", 0.04),
+    ("SUP-1017", "Nordlicht Elektronik AG", "Germany", "EUR", "electronic", 0.03),
+    ("SUP-1018", "Weser Dichtungstechnik GmbH", "Germany", "EUR", "seal", 0.04),
+    ("SUP-1019", "Bergmann Lager KG", "Germany", "EUR", "bearing", 0.03),
+    ("SUP-1020", "Lindqvist Verbundwerkstoffe GmbH", "Germany", "EUR", "composite", 0.06),
+    ("SUP-1021", "Granite State Castings", "USA", "USD", "forging", 0.05),
+    ("SUP-1022", "Bluewater Electronic Assemblies", "USA", "USD", "electronic", 0.05),
+    ("SUP-1023", "Copperline Harness Systems", "USA", "USD", "harness", 0.04),
+    ("SUP-1024", "Midland Fastening Solutions", "USA", "USD", "fastener", 0.03),
+]
+PAYMENT_TERMS = ["Net 30", "Net 45", "Net 60", "2/10 Net 30"]
+
+# Which sites buy from suppliers in each country. A supplier serves 1-3 sites.
+# GUESS: domestic suppliers mostly serve sites in their own country.
+COUNTRY_SITE_AFFINITY = {
+    "USA": ["WAB", "WIC", "QRO"],
+    "Mexico": ["QRO", "WAB"],
+    "Germany": ["HAM", "WAB"],
+}
+
+# ---------------------------------------------------------------------------
+# Commodities -> purchased ("buy") parts.
+# prefix feeds part_number (e.g. MCH-1001). qty_range is units per PO line.
+# product_lines: which product lines the parts belong to.
+# ---------------------------------------------------------------------------
+COMMODITIES = {
+    "machined":   dict(prefix="MCH", n_parts=30, price=(80, 2500), qty=(5, 80), uom="EA",
+                       nouns=["Actuator Housing", "Piston Rod", "Bracket", "Torque Arm",
+                              "Valve Body", "End Cap", "Clevis", "Bushing Sleeve"]),
+    "forging":    dict(prefix="FRG", n_parts=14, price=(300, 6000), qty=(2, 30), uom="EA",
+                       nouns=["Trunnion Forging", "Axle Forging", "Side Brace Casting",
+                              "Torque Link Forging", "Lug Forging"]),
+    "fastener":   dict(prefix="FST", n_parts=24, price=(0.4, 25), qty=(200, 5000), uom="EA",
+                       nouns=["Hex Bolt", "Lock Nut", "Rivet", "Washer", "Cotter Pin", "Shear Pin"]),
+    "hydraulic":  dict(prefix="HYD", n_parts=16, price=(150, 4000), qty=(4, 60), uom="EA",
+                       nouns=["Servo Valve", "Check Valve", "Hydraulic Fitting",
+                              "Accumulator", "Hose Assembly"]),
+    "seal":       dict(prefix="SEL", n_parts=16, price=(1, 60), qty=(100, 2000), uom="EA",
+                       nouns=["O-Ring", "Rod Seal", "Wiper Seal", "Gasket", "Backup Ring"]),
+    "electronic": dict(prefix="ELC", n_parts=18, price=(20, 3000), qty=(10, 300), uom="EA",
+                       nouns=["Position Sensor", "Control Board", "Connector",
+                              "Proximity Sensor", "Motor Driver"]),
+    "bearing":    dict(prefix="BRG", n_parts=12, price=(15, 900), qty=(20, 400), uom="EA",
+                       nouns=["Spherical Bearing", "Roller Bearing", "Needle Bearing", "Rod End"]),
+    "harness":    dict(prefix="HRN", n_parts=12, price=(60, 1800), qty=(5, 100), uom="EA",
+                       nouns=["Wire Harness", "Cable Assembly", "Sensor Lead"]),
+    "composite":  dict(prefix="CMP", n_parts=10, price=(200, 5000), qty=(2, 40), uom="EA",
+                       nouns=["Fairing Panel", "Access Door", "Composite Bracket"]),
+}
+PRODUCT_LINE_WEIGHTS = {"flight_control": 0.5, "landing_gear": 0.4, "repair": 0.1}
+
+# ---------------------------------------------------------------------------
+# Defect codes. category must match the DDL check constraint.
+# commodity_bias: which commodities tend to show this defect.
+# ---------------------------------------------------------------------------
+DEFECT_CODES = [
+    # code, description, category, default_severity, commodity_bias
+    ("DIM-001", "Dimension out of tolerance", "dimensional", "major", ["machined", "forging", "composite"]),
+    ("DIM-002", "Thread form nonconforming", "dimensional", "major", ["fastener", "machined", "hydraulic"]),
+    ("DIM-003", "Surface finish out of spec", "dimensional", "minor", ["machined", "bearing"]),
+    ("DIM-004", "Hole position out of tolerance", "dimensional", "major", ["machined", "composite"]),
+    ("DIM-005", "Flatness / runout out of spec", "dimensional", "major", ["machined", "bearing"]),
+    ("MAT-001", "Wrong material or alloy", "material", "critical", ["forging", "fastener", "machined"]),
+    ("MAT-002", "Hardness out of range", "material", "major", ["forging", "fastener", "bearing"]),
+    ("MAT-003", "Porosity / inclusion", "material", "major", ["forging", "composite"]),
+    ("MAT-004", "Corrosion present", "material", "minor", ["fastener", "bearing", "hydraulic"]),
+    ("MAT-005", "Delamination", "material", "critical", ["composite"]),
+    ("MAT-006", "Seal compound out of spec", "material", "major", ["seal"]),
+    ("ELE-001", "Failed continuity test", "electrical", "major", ["harness", "electronic"]),
+    ("ELE-002", "Insulation resistance low", "electrical", "major", ["harness", "electronic"]),
+    ("ELE-003", "Component out of tolerance", "electrical", "major", ["electronic"]),
+    ("ELE-004", "Connector pin damage", "electrical", "minor", ["harness", "electronic"]),
+    ("COS-001", "Scratch or ding", "cosmetic", "minor", ["machined", "composite", "hydraulic"]),
+    ("COS-002", "Paint / coating defect", "cosmetic", "minor", ["machined", "forging", "composite"]),
+    ("COS-003", "Packaging damage", "cosmetic", "minor", ["seal", "electronic", "bearing", "fastener"]),
+    ("DOC-001", "Missing certificate of conformance", "documentation", "major", None),
+    ("DOC-002", "Wrong revision supplied", "documentation", "major", None),
+    ("DOC-003", "Lot traceability missing", "documentation", "minor", None),
+]
+
+# ---------------------------------------------------------------------------
+# Procurement volume.
+# GUESS: tuned so the 3-year run gives ~10k receipts, in line with
+# 5-8k serial numbers a year downstream.
+# ---------------------------------------------------------------------------
+MEAN_DAYS_BETWEEN_POS = 14          # per supplier-site pair, before site po_volume scaling
+LINES_PER_PO = (1, 4)
+PARTS_PER_SUPPLIER = (4, 10)
+LEAD_TIME_DAYS = (21, 90)
+PARTIAL_RECEIPT_PROB = 0.25         # chance a PO line arrives in 2-3 shipments
+INSPECTORS_PER_SITE = 6
+
+# ---------------------------------------------------------------------------
+# Planted pattern 1: one supplier's incoming defect rate climbs over several months.
+# See docs/planted_patterns.md. Dates are the receipt's received_date.
+# ---------------------------------------------------------------------------
+CLIMBING_SUPPLIER_CODE = "SUP-1001"        # Ridgeline Precision Machining
+CLIMB_START = date(2025, 3, 1)             # flat baseline before this
+CLIMB_END = date(2025, 12, 31)             # elevated plateau after this
+CLIMB_PEAK_DEFECT_PROB = 0.30              # vs base 0.05 for this supplier
+CLIMB_PEAK_FRACTION = (0.04, 0.20)         # share of a bad receipt's units that are defective, at peak
+CLIMB_DOMINANT_CATEGORY = "dimensional"    # defect mix shifts toward this category as rate climbs
+CLIMBING_SUPPLIER_VOLUME = 2.0             # extra PO volume so the trend is statistically clear
+
+# Normal (non-trend) share of a bad receipt's units that are defective.
+BASE_DEFECTIVE_FRACTION = (0.01, 0.08)

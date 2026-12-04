@@ -1,0 +1,86 @@
+"""Check that the planted patterns show up in the generated CSVs.
+
+Usage (from the repo root):
+    python generator/check_patterns.py                 # reads generator/output/
+    python generator/check_patterns.py --out somewhere/
+
+Pattern 1 (supplier defect rate climbs): prints, per quarter, the share of
+receipts that failed or needed rework, and defective units per 1,000 received,
+for the climbing supplier against all other suppliers combined.
+It exits with code 1 if the climb is not clearly visible.
+"""
+
+from __future__ import annotations
+
+import argparse
+import csv
+import sys
+from collections import defaultdict
+from pathlib import Path
+
+import config as cfg
+
+
+def read(out: Path, table: str) -> list[dict]:
+    with open(out / f"{table}.csv", newline="", encoding="utf-8") as f:
+        return list(csv.DictReader(f))
+
+
+def quarter(iso_date: str) -> str:
+    y, m = int(iso_date[:4]), int(iso_date[5:7])
+    return f"{y}-Q{(m - 1) // 3 + 1}"
+
+
+def main() -> None:
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--out", type=Path, default=Path(__file__).parent / "output")
+    args = ap.parse_args()
+
+    supplier_code = {r["supplier_id"]: r["supplier_code"] for r in read(args.out, "supplier")}
+    po_supplier = {r["po_id"]: supplier_code[r["supplier_id"]] for r in read(args.out, "purchase_order")}
+    line_supplier = {r["po_line_id"]: po_supplier[r["po_id"]] for r in read(args.out, "purchase_order_line")}
+    receipts = {r["receipt_id"]: r for r in read(args.out, "receipt")}
+    insp_receipt = {r["inspection_id"]: r["receipt_id"] for r in read(args.out, "inspection")}
+    results = {r["receipt_id"]: r["result"] for r in read(args.out, "inspection")}
+    defective = defaultdict(int)
+    for r in read(args.out, "inspection_defect"):
+        defective[insp_receipt[r["inspection_id"]]] += int(r["qty_defective"])
+
+    # stats[group][quarter] = [receipts, receipts_with_defects, units, defective_units]
+    stats = defaultdict(lambda: defaultdict(lambda: [0, 0, 0.0, 0]))
+    for rid, r in receipts.items():
+        group = "climbing" if line_supplier[r["po_line_id"]] == cfg.CLIMBING_SUPPLIER_CODE else "others"
+        s = stats[group][quarter(r["received_date"])]
+        s[0] += 1
+        s[1] += defective[rid] > 0
+        s[2] += float(r["qty_received"])
+        s[3] += defective[rid]
+
+    quarters = sorted(set(stats["climbing"]) | set(stats["others"]))
+    print(f"Pattern 1: incoming defects, {cfg.CLIMBING_SUPPLIER_CODE} vs all other suppliers\n")
+    print(f"{'quarter':<9}{'receipts':>9}{'% w/ defects':>14}{'def/1000':>10}   |"
+          f"{'others rcpts':>13}{'% w/ defects':>14}{'def/1000':>10}")
+    for q in quarters:
+        c, o = stats["climbing"][q], stats["others"][q]
+        def fmt(s):
+            pct = 100 * s[1] / s[0] if s[0] else 0
+            ppk = 1000 * s[3] / s[2] if s[2] else 0
+            return f"{s[0]:>9}{pct:>13.1f}%{ppk:>10.1f}"
+        print(f"{q:<9}{fmt(c)}   |  {fmt(o)}")
+
+    def rate(group, qs):
+        n = sum(stats[group][q][0] for q in qs)
+        return sum(stats[group][q][1] for q in qs) / n if n else 0
+
+    before = [q for q in quarters if q < quarter(cfg.CLIMB_START.isoformat())]
+    after = [q for q in quarters if q > quarter(cfg.CLIMB_END.isoformat())]
+    b, a, others = rate("climbing", before), rate("climbing", after), rate("others", quarters)
+    print(f"\nShare of receipts with defects: before climb {b:.1%}, after climb {a:.1%}, "
+          f"other suppliers overall {others:.1%}")
+    ok = a > 3 * b and a > 3 * others
+    print("PASS: the climb is clearly visible" if ok else "FAIL: the climb is not clear enough")
+    sys.exit(0 if ok else 1)
+
+
+if __name__ == "__main__":
+    main()
