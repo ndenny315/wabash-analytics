@@ -40,4 +40,6 @@ python generator/check_patterns.py         # prints the planted-pattern table
 - **Defects:** each supplier has a chance that a receipt has any defects. A bad receipt gets 1 to 3 `inspection_defect` rows with codes that fit the commodity. Disposition follows severity and category. Units dispositioned `scrap` or `return_to_vendor` are written to `receipt.qty_rejected`, and the inspection `result` is `fail`, `rework` or `pass` to match.
 - **Audit columns:** `created_date` is the event time plus a short delay, `modified_date` equals it (or the inspection time if the receipt was later updated with rejections), and `is_deleted` is 0.
 
-Planted patterns are documented in [docs/planted_patterns.md](../docs/planted_patterns.md).
+- **Dirty data:** part numbers formatted per site with duplicate part rows, duplicate suppliers, nonstandard inspection results, null inspectors and late-arriving receipts. All of it is switched by `DIRTY_DATA` in `config.py` and listed in section D of the planted-patterns doc.
+
+Planted patterns and dirty data are documented in [docs/planted_patterns.md](../docs/planted_patterns.md).

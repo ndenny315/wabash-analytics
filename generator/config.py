@@ -18,24 +18,27 @@ END_DATE = date(2026, 11, 30)
 
 # ---------------------------------------------------------------------------
 # Sites. Four logical sources in one physical database (source_erd.md, decision 7).
-# GUESS: the sites themselves. Hamburg and a MXN site come from the ERD doc;
-# the rest are invented.
 # po_format: how each site's ERP formats PO numbers ("systems disagree" story).
 # date_format: how order_date is stored as text (Hamburg DD.MM.YYYY, others MM/DD/YYYY).
+# part_format: how each site writes part numbers (DQ, see DIRTY DATA below).
 # ---------------------------------------------------------------------------
 SITES = [
-    dict(site_code="WAB", site_name="Wabash Main Plant", city="Wabash", country="USA",
-         currency_code="USD", timezone="America/Indiana/Indianapolis",
-         po_format="PO-{yy}-{seq:05d}", date_format="%m/%d/%Y", po_volume=1.0),
+    dict(site_code="CHI", site_name="Chicago Plant", city="Chicago", country="USA",
+         currency_code="USD", timezone="America/Chicago",
+         po_format="PO-{yy}-{seq:05d}", date_format="%m/%d/%Y", part_format="dashed",
+         po_volume=1.0),
     dict(site_code="WIC", site_name="Wichita Repair Center", city="Wichita", country="USA",
          currency_code="USD", timezone="America/Chicago",
-         po_format="WIC{seq:06d}", date_format="%m/%d/%Y", po_volume=0.6),
-    dict(site_code="QRO", site_name="Queretaro Plant", city="Queretaro", country="Mexico",
+         po_format="WIC{seq:06d}", date_format="%m/%d/%Y", part_format="dashed",
+         po_volume=0.6),
+    dict(site_code="QUE", site_name="Queretaro Plant", city="Queretaro", country="Mexico",
          currency_code="MXN", timezone="America/Mexico_City",
-         po_format="QRO/PO/{seq:05d}", date_format="%m/%d/%Y", po_volume=0.8),
+         po_format="QUE/PO/{seq:05d}", date_format="%m/%d/%Y", part_format="spaced",
+         po_volume=0.8),
     dict(site_code="HAM", site_name="Hamburg Plant", city="Hamburg", country="Germany",
          currency_code="EUR", timezone="Europe/Berlin",
-         po_format="45{seq:08d}", date_format="%d.%m.%Y", po_volume=0.8),
+         po_format="45{seq:08d}", date_format="%d.%m.%Y", part_format="compact_lower",
+         po_volume=0.8),
 ]
 
 # GUESS: fixed FX for converting a USD base price into the site's currency.
@@ -99,9 +102,9 @@ PAYMENT_TERMS = ["Net 30", "Net 45", "Net 60", "2/10 Net 30"]
 # Which sites buy from suppliers in each country. A supplier serves 1-3 sites.
 # GUESS: domestic suppliers mostly serve sites in their own country.
 COUNTRY_SITE_AFFINITY = {
-    "USA": ["WAB", "WIC", "QRO"],
-    "Mexico": ["QRO", "WAB"],
-    "Germany": ["HAM", "WAB"],
+    "USA": ["CHI", "WIC", "QUE"],
+    "Mexico": ["QUE", "CHI"],
+    "Germany": ["HAM", "CHI"],
 }
 
 # ---------------------------------------------------------------------------
@@ -190,3 +193,41 @@ CLIMBING_SUPPLIER_VOLUME = 2.0             # extra PO volume so the trend is sta
 
 # Normal (non-trend) share of a bad receipt's units that are defective.
 BASE_DEFECTIVE_FRACTION = (0.01, 0.08)
+
+# ---------------------------------------------------------------------------
+# DIRTY DATA (source_erd.md section 5). Logged in docs/planted_patterns.md.
+# Set DIRTY_DATA = False for a clean run.
+# ---------------------------------------------------------------------------
+DIRTY_DATA = True
+
+# Part numbers: each site writes them its own way, and a site that does not
+# share the canonical format gets its own duplicate part row for the same item.
+#   dashed:        MCH-1001  (CHI and WIC share these rows)
+#   spaced:        MCH 1001  (QUE)
+#   compact_lower: mch1001   (HAM)
+
+# Suppliers entered twice. From start_date, the named site's POs use the
+# duplicate row instead of the original.
+# (original code, duplicate code, duplicate name, site, start_date)
+SUPPLIER_DUPLICATES = [
+    ("SUP-1001", "RIDG-01", "RIDGELINE PRECISION MACH.", "WIC", date(2024, 9, 1)),
+    ("SUP-1003", "SUP-1003", "Northfield Fastener Company", "QUE", date(2024, 4, 15)),
+    ("SUP-1015", "HPT-4410", "Hanseatische Praezisionsteile", "CHI", date(2025, 6, 2)),
+    ("SUP-1022", "SUP-1022B", "Blue Water Electronic Assemblies Inc", "CHI", date(2025, 1, 6)),
+]
+
+# inspection.result written outside the accepted set (pass / fail / rework).
+NONSTANDARD_RESULT_PROB = 0.03
+NONSTANDARD_RESULTS = {
+    "pass": ["PASSED", "P", "Pass", "OK"],
+    "fail": ["FAILED", "F", "Fail", "REJ"],
+    "rework": ["REWORK", "RW", "Rework"],
+}
+
+# inspection.inspector_code left null.
+NULL_INSPECTOR_PROB = 0.02
+
+# Late-arriving receipts: the receipt (and its inspection) is keyed in long
+# after the goods arrived, so created_date is well after received_date.
+LATE_ARRIVING_PROB = 0.02
+LATE_ARRIVING_DAYS = (10, 75)

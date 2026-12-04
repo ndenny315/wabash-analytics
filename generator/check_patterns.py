@@ -6,7 +6,9 @@ Usage (from the repo root):
 
 Pattern 1 (supplier defect rate climbs): prints, per quarter, the share of
 receipts that failed or needed rework, and defective units per 1,000 received,
-for the climbing supplier against all other suppliers combined.
+for the climbing supplier against all other suppliers combined. Duplicate
+supplier rows (a planted data-quality problem) are folded back into the
+original supplier using the answer key in config.py.
 It exits with code 1 if the climb is not clearly visible.
 """
 
@@ -36,7 +38,11 @@ def main() -> None:
     ap.add_argument("--out", type=Path, default=Path(__file__).parent / "output")
     args = ap.parse_args()
 
-    supplier_code = {r["supplier_id"]: r["supplier_code"] for r in read(args.out, "supplier")}
+    # Answer key: fold duplicate supplier rows back into the original supplier.
+    dup_to_orig = {(d[1], d[2]): d[0] for d in cfg.SUPPLIER_DUPLICATES}
+    supplier_code = {r["supplier_id"]: dup_to_orig.get((r["supplier_code"], r["supplier_name"]),
+                                                       r["supplier_code"])
+                     for r in read(args.out, "supplier")}
     po_supplier = {r["po_id"]: supplier_code[r["supplier_id"]] for r in read(args.out, "purchase_order")}
     line_supplier = {r["po_line_id"]: po_supplier[r["po_id"]] for r in read(args.out, "purchase_order_line")}
     receipts = {r["receipt_id"]: r for r in read(args.out, "receipt")}
