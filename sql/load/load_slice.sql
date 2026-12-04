@@ -1,6 +1,6 @@
 -- load_slice.sql
 -- Replaces all first-slice data in wabash_source with the generator's CSVs.
--- Run by scripts/load_data.ps1, which first copies generator/output/*.csv
+-- Run by scripts/load_data.ps1, which first copies generator/output/backfill/*.csv
 -- into the container at /tmp/wabash_data/.
 --
 -- KEEPIDENTITY keeps the generator's surrogate keys, so foreign keys line up.

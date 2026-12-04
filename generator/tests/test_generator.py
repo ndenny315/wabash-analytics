@@ -1,4 +1,4 @@
-"""Rules the generated data must always follow.
+"""Rules a backfill must always follow (checked on a backfill through HISTORY_END).
 
 Run from the repo root:  python -m pytest generator/tests
 """
@@ -16,15 +16,13 @@ import config as cfg
 import generate as gen
 
 GENERATOR_DIR = Path(gen.__file__).parent
-NOW = gen.RUN_NOW.strftime(gen.DT_FMT)
+NOW = gen.end_of_day(cfg.HISTORY_END).strftime(gen.DT_FMT)
 
 
 def run(out_dir: Path, seed: int = cfg.DEFAULT_SEED) -> Path:
-    g = gen.Generator(seed)
-    g.build_master_data()
-    g.build_transactions()
-    g.validate()
-    g.write(out_dir)
+    tables = gen.Generator(seed).snapshot(cfg.HISTORY_END)
+    gen.validate(tables, cfg.HISTORY_END)
+    gen.write(tables, out_dir)
     return out_dir
 
 
@@ -58,28 +56,18 @@ def test_columns_match_ddl_order(data):
         assert list(rows[0]) == gen.COLUMNS[table] + gen.AUDIT_COLUMNS, table
 
 
-def test_primary_keys_are_unique_and_gap_free(data):
+def test_primary_keys_are_gap_free_and_follow_created_date(data):
     for table, rows in data.items():
         ids = [int(r[gen.COLUMNS[table][0]]) for r in rows]
         assert ids == list(range(1, len(rows) + 1)), table
+        created = [r["created_date"] for r in rows]
+        assert created == sorted(created), f"{table} keys do not go up with created_date"
 
 
-FOREIGN_KEYS = [
-    ("work_center", "site_id", "site", "site_id"),
-    ("purchase_order", "supplier_id", "supplier", "supplier_id"),
-    ("purchase_order", "site_id", "site", "site_id"),
-    ("purchase_order_line", "po_id", "purchase_order", "po_id"),
-    ("purchase_order_line", "part_id", "part", "part_id"),
-    ("receipt", "po_line_id", "purchase_order_line", "po_line_id"),
-    ("inspection", "receipt_id", "receipt", "receipt_id"),
-    ("inspection", "work_center_id", "work_center", "work_center_id"),
-    ("inspection_defect", "inspection_id", "inspection", "inspection_id"),
-    ("inspection_defect", "defect_code_id", "defect_code", "defect_code_id"),
-]
-
-
-@pytest.mark.parametrize("child,col,parent,pk", FOREIGN_KEYS)
-def test_foreign_keys_point_at_real_rows(data, child, col, parent, pk):
+@pytest.mark.parametrize("child,col", list(gen.FOREIGN_KEYS))
+def test_foreign_keys_point_at_real_rows(data, child, col):
+    parent = gen.FOREIGN_KEYS[(child, col)]
+    pk = gen.COLUMNS[parent][0]
     parents = {r[pk] for r in data[parent]}
     orphans = [r for r in data[child] if r[col] and r[col] not in parents]
     assert not orphans, f"{len(orphans)} {child}.{col} values have no {parent}"
@@ -126,6 +114,7 @@ def test_defects_after_their_inspection(data):
 
 
 def test_closed_po_modified_at_its_last_receipt(data):
+    # Closing is the only change a live PO gets, so its modified_date is its last receipt.
     line_po = {l["po_line_id"]: l["po_id"] for l in data["purchase_order_line"]}
     last = defaultdict(str)
     for r in data["receipt"]:
@@ -185,7 +174,7 @@ def test_d1_site_part_number_formats(data):
 
 def test_d2_duplicate_suppliers_are_used(data):
     used = {p["supplier_id"] for p in data["purchase_order"]}
-    for code, dup_code, dup_name, _, _ in cfg.SUPPLIER_DUPLICATES:
+    for code, dup_code, dup_name, *_ in cfg.SUPPLIER_DUPLICATES:
         dup = [s for s in data["supplier"] if (s["supplier_code"], s["supplier_name"]) == (dup_code, dup_name)]
         assert len(dup) == 1 and dup[0]["supplier_id"] in used, dup_code
 
@@ -208,3 +197,42 @@ def test_d7_late_arriving_receipts(data):
             if (datetime.strptime(r["created_date"], gen.DT_FMT).date()
                 - datetime.strptime(r["received_date"], "%Y-%m-%d").date()).days >= 10]
     assert late
+
+
+# ------------------------------------------------------- changes over time
+def test_error_pos_are_soft_deleted_with_their_lines_and_never_received(data):
+    deleted_pos = {p["po_id"] for p in data["purchase_order"] if p["is_deleted"] == "1"}
+    assert deleted_pos, "no soft-deleted POs"
+    lines = [l for l in data["purchase_order_line"] if l["po_id"] in deleted_pos]
+    assert lines and all(l["is_deleted"] == "1" for l in lines)
+    received_lines = {r["po_line_id"] for r in data["receipt"]}
+    assert not any(l["po_line_id"] in received_lines for l in lines)
+
+
+def test_soft_deletes_are_changes_after_insert(data):
+    for table, rows in data.items():
+        for r in rows:
+            if r["is_deleted"] == "1":
+                assert r["modified_date"] > r["created_date"], (table, r)
+
+
+def test_supplier_master_changes(data):
+    by_code_name = {(s["supplier_code"], s["supplier_name"]): s for s in data["supplier"]}
+    ridgeline = by_code_name[("SUP-1001", "Ridgeline Precision Machining")]
+    assert ridgeline["qualification_status"] == "probation"
+    assert by_code_name[("RIDG-01", "RIDGELINE PRECISION MACH.")]["qualification_status"] == "approved"
+    assert sum(s["modified_date"] > s["created_date"] for s in data["supplier"]) >= 3
+
+
+def test_retired_duplicate_supplier_is_deleted_and_no_longer_used(data):
+    sites = {s["site_id"]: s["site_code"] for s in data["site"]}
+    for code, dup_code, dup_name, site_code, start, retired in cfg.SUPPLIER_DUPLICATES:
+        if not retired:
+            continue
+        dup = next(s for s in data["supplier"] if (s["supplier_code"], s["supplier_name"]) == (dup_code, dup_name))
+        assert dup["is_deleted"] == "1"
+        fmt = "%m/%d/%Y" if site_code != "HAM" else "%d.%m.%Y"
+        for p in data["purchase_order"]:
+            if p["supplier_id"] == dup["supplier_id"]:
+                assert sites[p["site_id"]] == site_code
+                assert start <= datetime.strptime(p["order_date"], fmt).date() < retired

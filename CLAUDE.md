@@ -1,6 +1,6 @@
 # CLAUDE.md — wabash-analytics
 
-End-to-end analytics engineering portfolio project for **Wabash Dynamics**, a fictional aerospace actuation manufacturer with four sites (Chicago, Des Moines, Queretaro, Hamburg). All data is synthetic.
+End-to-end analytics engineering portfolio project for **Wabash Dynamics**, a fictional aerospace actuation manufacturer with four sites (Chicago, Wichita, Queretaro, Hamburg). All data is synthetic.
 
 Pipeline: Python generator → SQL Server (Docker) → Airflow → BigQuery (raw) → dbt (staging → intermediate → marts) → Power BI.
 
