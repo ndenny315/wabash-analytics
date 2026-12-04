@@ -17,14 +17,14 @@ The injected data-quality problems are listed in section D below.
 
 ## 1. Supplier defect rate climbs
 
-**Supplier:** `SUP-1001`, Ridgeline Precision Machining (USA, machined parts). It sells to all three of its eligible sites (CHI, WIC, QUE) and gets twice the normal PO volume, so it has roughly 65 to 115 receipts a quarter and the trend is not lost in noise.
+**Supplier:** `SUP-1001`, Ridgeline Precision Machining (USA, machined parts). It sells to all three of its eligible sites (CHI, WIC, QUE) and gets twice the normal PO volume, so it has roughly 75 to 135 receipts a quarter and the trend is not lost in noise.
 
 **Shape** (by `receipt.received_date`):
 
 - **Baseline, Dec 2023 to Feb 2025:** about 5% of receipts have any defect, the same as other suppliers.
 - **Climb, Mar 2025 to Dec 2025:** the chance rises in a straight line from 5% to 30%. The share of units defective in a bad receipt also rises, from 1-8% to 4-20%.
 - **Plateau, Jan 2026 to Nov 2026:** it stays around 30%. Nothing fixes it within the data.
-- **Defect mix:** as the rate climbs, defects shift toward the `dimensional` category (DIM-001 out of tolerance, DIM-004 hole position, DIM-005 flatness and runout). In 2026 about 95% of its defect rows are dimensional, against about 30% before the climb. The story is tool wear or a process change at the supplier's machine shop.
+- **Defect mix:** as the rate climbs, defects shift toward the `dimensional` category (DIM-001 out of tolerance, DIM-004 hole position, DIM-005 flatness and runout). In 2026 about 93% of its defect rows are dimensional, against about 63% before the climb. The story is tool wear or a process change at the supplier's machine shop.
 
 All other suppliers stay flat, between 3% and 7% depending on the supplier, with no trend.
 
@@ -40,15 +40,16 @@ All other suppliers stay flat, between 3% and 7% depending on the supplier, with
 
 | Quarter | SUP-1001 receipts | % with defects | Defective units per 1,000 | Other suppliers % with defects |
 |---|---|---|---|---|
-| 2024-Q2 | 102 | 5.9% | 2.6 | 4.2% |
-| 2024-Q4 | 113 | 4.4% | 2.4 | 4.6% |
-| 2025-Q2 | 93 | 14.0% | 9.4 | 4.4% |
-| 2025-Q3 | 97 | 18.6% | 22.5 | 5.2% |
-| 2025-Q4 | 95 | 27.4% | 34.8 | 5.5% |
-| 2026-Q2 | 113 | 31.9% | 46.2 | 2.6% |
-| 2026-Q3 | 99 | 30.3% | 40.7 | 4.3% |
+| 2024-Q3 | 84 | 7.1% | 3.2 | 5.5% |
+| 2025-Q1 | 112 | 2.7% | 1.5 | 3.6% |
+| 2025-Q2 | 83 | 7.2% | 3.3 | 3.5% |
+| 2025-Q3 | 129 | 18.6% | 12.6 | 4.4% |
+| 2025-Q4 | 109 | 32.1% | 29.7 | 4.0% |
+| 2026-Q1 | 108 | 31.5% | 37.2 | 4.2% |
+| 2026-Q2 | 133 | 30.8% | 37.9 | 5.2% |
+| 2026-Q3 | 76 | 23.7% | 26.6 | 6.1% |
 
-Before the climb it averages 5.0% of receipts with defects. After it, 29.8%. Other suppliers average 4.3% over the whole period. A single quarter can swing by a few points from noise at this volume (2023-Q4 has only 23 receipts and reads 13%), so a dashboard should not over-read one quarter.
+Before the climb it averages 5.0% of receipts with defects. After it, 31.4%. Other suppliers average 4.5% over the whole period. A single quarter can swing several points from noise at this volume (2024-Q2 happens to read 0% and 2026-Q3 dips to 23.7%), so a dashboard should not over-read one quarter.
 
 **How to check it:**
 
@@ -87,9 +88,9 @@ These are the slice's problems from source_erd.md section 5. All of them can be 
 | D2 | `supplier` | Same supplier entered twice | From a set date, one site's POs use the duplicate row instead of the original. See the table below. | 4 duplicates |
 | D3 | `purchase_order` | Order date stored as text in mixed formats | `DD.MM.YYYY` at HAM, `MM/DD/YYYY` everywhere else | All POs |
 | D4 | `purchase_order_line` | Amounts in the site's currency | USD at CHI and WIC, MXN at QUE, EUR at HAM | All lines |
-| D5 | `inspection` | `result` outside the accepted set | 3% of inspections use `PASSED`, `P`, `Pass`, `OK`, `FAILED`, `F`, `Fail`, `REJ`, `REWORK`, `RW` or `Rework`. SQL Server's default collation ignores case, so `Pass` groups with `pass` there but not in BigQuery. | 295 |
-| D6 | `inspection` | Null `inspector_code` | 2% of inspections | 188 |
-| D7 | `receipt`, `inspection`, `inspection_defect` | Late-arriving rows | 2% of receipts are keyed in 10 to 75 days after `received_date`. Their inspection and defect rows are created after that too. An incremental load on `modified_date` picks them up late, in a batch for a period that was already loaded. | 220 receipts |
+| D5 | `inspection` | `result` outside the accepted set | 3% of inspections use `PASSED`, `P`, `Pass`, `OK`, `FAILED`, `F`, `Fail`, `REJ`, `REWORK`, `RW` or `Rework`. SQL Server's default collation ignores case, so `Pass` groups with `pass` there but not in BigQuery. | 297 |
+| D6 | `inspection` | Null `inspector_code` | 2% of inspections | 191 |
+| D7 | `receipt`, `inspection`, `inspection_defect` | Late-arriving rows | 2% of receipts are keyed in 10 to 75 days after `received_date`. Their inspection and defect rows are created after that too. An incremental load on `modified_date` picks them up late, in a batch for a period that was already loaded. | 218 receipts |
 
 **D2 duplicate suppliers:**
 
@@ -101,5 +102,7 @@ These are the slice's problems from source_erd.md section 5. All of them can be 
 | SUP-1022 Bluewater Electronic Assemblies | `SUP-1022B` | Blue Water Electronic Assemblies Inc | CHI | 2025-01-06 |
 
 The SUP-1001 duplicate is deliberate: the planted defect climb (pattern 1) is only fully visible after deduplication.
+
+**Not dirty data (on purpose):** the extract is taken at 2026-11-30 23:59:59. Nothing is stamped after that. A receipt keyed after it is left out, and a receipt whose inspection would be keyed after it has no inspection yet (19 receipts at the very end, with `qty_rejected` = 0). Closed POs have `modified_date` set to their last receipt, because that is when their status changed.
 
 Not in yet: dirty data for tables outside this slice (dates on `sales_order` and `delivery`, `repair_order` serials, missing `actual_end` on `work_order_operation`).

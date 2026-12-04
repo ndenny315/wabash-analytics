@@ -47,14 +47,16 @@ def main() -> None:
     line_supplier = {r["po_line_id"]: po_supplier[r["po_id"]] for r in read(args.out, "purchase_order_line")}
     receipts = {r["receipt_id"]: r for r in read(args.out, "receipt")}
     insp_receipt = {r["inspection_id"]: r["receipt_id"] for r in read(args.out, "inspection")}
-    results = {r["receipt_id"]: r["result"] for r in read(args.out, "inspection")}
     defective = defaultdict(int)
     for r in read(args.out, "inspection_defect"):
         defective[insp_receipt[r["inspection_id"]]] += int(r["qty_defective"])
 
     # stats[group][quarter] = [receipts, receipts_with_defects, units, defective_units]
     stats = defaultdict(lambda: defaultdict(lambda: [0, 0, 0.0, 0]))
+    inspected = set(insp_receipt.values())
     for rid, r in receipts.items():
+        if rid not in inspected:
+            continue  # inspection still pending at the end of history
         group = "climbing" if line_supplier[r["po_line_id"]] == cfg.CLIMBING_SUPPLIER_CODE else "others"
         s = stats[group][quarter(r["received_date"])]
         s[0] += 1

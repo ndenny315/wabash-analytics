@@ -28,6 +28,10 @@ import config as cfg
 
 DT_FMT = "%Y-%m-%d %H:%M:%S"
 
+# The moment the extract is taken. No created_date or modified_date may be later
+# than this: anything that would happen after it has not happened yet.
+RUN_NOW = datetime.combine(cfg.END_DATE, time(23, 59, 59))
+
 # Column order for each table, matching sql/ddl/.
 COLUMNS = {
     "site": ["site_id", "site_code", "site_name", "city", "country", "currency_code", "timezone"],
@@ -247,6 +251,8 @@ class Generator:
         n_lines = min(len(sup["parts"]), rng.randint(*cfg.LINES_PER_PO))
         fx = cfg.FX_FROM_USD[site["currency_code"]]
         fully_received = True
+        last_receipt_at = None
+        po_created = datetime.strptime(po["created_date"], DT_FMT)
         for line_no, part in enumerate(rng.sample(sup["parts"], n_lines), start=1):
             qty = rng.randint(*part["qty"])
             price = part["cost"] * sup["markup"] * fx * rng.uniform(0.97, 1.03)
@@ -256,16 +262,23 @@ class Generator:
                 po_id=po["po_id"], line_no=line_no,
                 part_id=part["site_ids"].get(site["site_code"], part["id"]), qty_ordered=f"{qty:.2f}",
                 unit_price=f"{price:.4f}", promised_date=promised.isoformat(),
-            ), self._work_time(order_date))
-            fully_received &= self._make_receipts(sup, site, line, qty, promised)
+            ), po_created + timedelta(minutes=2 * line_no))  # lines are keyed right after the header
+            line_done, line_last = self._make_receipts(sup, site, line, qty, promised)
+            fully_received &= line_done
+            if line_last and (last_receipt_at is None or line_last > last_receipt_at):
+                last_receipt_at = line_last
 
-        if order_date > cfg.END_DATE - timedelta(days=7) and not fully_received:
-            po["status"] = "open"
-        else:
-            po["status"] = "closed" if fully_received else "open"
+        po["status"] = "closed" if fully_received else "open"
+        if fully_received:
+            # The PO row was updated when it closed, at its last receipt.
+            po["modified_date"] = max(po_created, last_receipt_at).strftime(DT_FMT)
 
-    def _make_receipts(self, sup: dict, site: dict, line: dict, qty: int, promised: date) -> bool:
-        """Create receipts (and their inspections) for a PO line. Returns True if fully received."""
+    def _make_receipts(self, sup: dict, site: dict, line: dict, qty: int,
+                       promised: date) -> tuple[bool, datetime | None]:
+        """Create receipts (and their inspections) for a PO line.
+
+        Returns (fully received?, newest created_date among its receipts).
+        """
         rng = self.rng
         if qty >= 3 and rng.random() < cfg.PARTIAL_RECEIPT_PROB:
             n = rng.randint(2, 3)
@@ -281,14 +294,48 @@ class Generator:
             first = promised + timedelta(days=rng.randint(1, 25))
         d = self._business_day(first)
 
+        last = None
         for split in splits:
             if d > cfg.END_DATE:
-                return False
-            self._make_receipt(sup, site, line, split, d)
+                return False, last
+            recorded = self._make_receipt(sup, site, line, split, d)
+            if recorded is None:
+                return False, last
+            last = recorded if last is None else max(last, recorded)  # a late-keyed split can be newest
             d = self._business_day(d + timedelta(days=rng.randint(5, 20)))
-        return True
+        return True, last
 
-    def _make_receipt(self, sup: dict, site: dict, line: dict, qty: int, received: date) -> None:
+    def _make_receipt(self, sup: dict, site: dict, line: dict, qty: int,
+                      received: date) -> datetime | None:
+        """Create one receipt, its inspection and any defects.
+
+        Returns the receipt's created_date, or None if it is not in the
+        system yet as of RUN_NOW.
+        """
+        marks = {t: len(self.tables[t]) for t in ("receipt", "inspection", "inspection_defect")}
+        self._build_receipt(sup, site, line, qty, received)
+        receipt = self.tables["receipt"][marks["receipt"]]
+
+        def drop(*tables):
+            for t in tables:
+                del self.tables[t][marks[t]:]
+
+        # Anything keyed after RUN_NOW has not happened yet, so it is left out.
+        # (Rows are only dropped from the end of each table, so keys stay gap-free.)
+        if receipt["created_date"] > RUN_NOW.strftime(DT_FMT):
+            drop("receipt", "inspection", "inspection_defect")
+            return None
+        later = [r for t in ("inspection", "inspection_defect")
+                 for r in self.tables[t][marks[t]:]
+                 if r["created_date"] > RUN_NOW.strftime(DT_FMT)]
+        if later:
+            # Goods are in, but the inspection is still pending at extract time.
+            drop("inspection", "inspection_defect")
+            receipt["qty_rejected"] = "0.00"
+            receipt["modified_date"] = receipt["created_date"]
+        return datetime.strptime(receipt["created_date"], DT_FMT)
+
+    def _build_receipt(self, sup: dict, site: dict, line: dict, qty: int, received: date) -> None:
         rng = self.rng
         received_at = self._work_time(received)
         late = cfg.DIRTY_DATA and self.dq_rng.random() < cfg.LATE_ARRIVING_PROB
@@ -383,6 +430,15 @@ class Generator:
                            [0.45, 0.3, 0.15, 0.1])[0]
 
     # ---------------------------------------------------------------- output
+    def validate(self) -> None:
+        """Fail loudly if any audit timestamp is in the future or out of order."""
+        now = RUN_NOW.strftime(DT_FMT)
+        for table, rows in self.tables.items():
+            for row in rows:
+                assert row["created_date"] <= now, f"{table} {row} created after RUN_NOW"
+                assert row["modified_date"] <= now, f"{table} {row} modified after RUN_NOW"
+                assert row["created_date"] <= row["modified_date"], f"{table} {row} modified before created"
+
     def write(self, out_dir: Path) -> None:
         out_dir.mkdir(parents=True, exist_ok=True)
         for table in LOAD_ORDER:
@@ -403,6 +459,7 @@ def main() -> None:
     gen = Generator(args.seed)
     gen.build_master_data()
     gen.build_transactions()
+    gen.validate()
     gen.write(args.out)
     for table in LOAD_ORDER:
         print(f"{table:<22}{len(gen.tables[table]):>8,} rows")
