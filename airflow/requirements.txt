@@ -1,0 +1,4 @@
+# Extra Python packages for the Airflow image (installed by airflow/Dockerfile,
+# pinned by Airflow's constraints file so they match the providers in the image).
+# The image already has the Google provider, google-cloud-bigquery, google-cloud-storage and pyarrow.
+pymssql
