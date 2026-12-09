@@ -1,3 +1,48 @@
+# wabash-analytics local stack: the source database plus Airflow.
+#
+#   docker compose up -d                 start everything (first run builds the Airflow image)
+#   docker compose up -d sqlserver       start only SQL Server
+#   docker compose down                  stop (data stays in the named volumes)
+#
+# Settings and secrets come from the .env file next to this file (never commit .env).
+# Airflow UI: http://localhost:8080 (local only, no login)
+
+x-airflow-common: &airflow-common
+  build: ./airflow
+  image: wabash-airflow:3.4.0
+  user: "50000:0"
+  environment: &airflow-env
+    AIRFLOW__CORE__EXECUTOR: LocalExecutor
+    AIRFLOW__DATABASE__SQL_ALCHEMY_CONN: postgresql+psycopg://airflow:airflow@airflow-postgres/airflow
+    AIRFLOW__CORE__EXECUTION_API_SERVER_URL: http://airflow-apiserver:8080/execution/
+    AIRFLOW__API_AUTH__JWT_SECRET: ${AIRFLOW_JWT_SECRET:?Set AIRFLOW_JWT_SECRET in .env (see .env.example)}
+    # Local-only UI: everyone who can reach localhost:8080 is an admin, no login.
+    AIRFLOW__CORE__AUTH_MANAGER: airflow.api_fastapi.auth.managers.simple.simple_auth_manager.SimpleAuthManager
+    AIRFLOW__CORE__SIMPLE_AUTH_MANAGER_ALL_ADMINS: "true"
+    AIRFLOW__CORE__LOAD_EXAMPLES: "false"
+    AIRFLOW__CORE__DAGS_ARE_PAUSED_AT_CREATION: "true"
+    # Connections, as environment variables so nothing secret is stored in Airflow's database.
+    # Extract: read-only login. Simulator: sa (it plays the ERP; see airflow/README.md).
+    AIRFLOW_CONN_WABASH_SOURCE: '{"conn_type": "mssql", "host": "sqlserver", "port": 1433, "schema": "wabash_source", "login": "wabash_extract", "password": "${WABASH_EXTRACT_PASSWORD}"}'
+    AIRFLOW_CONN_WABASH_SIMULATOR: '{"conn_type": "mssql", "host": "sqlserver", "port": 1433, "schema": "wabash_source", "login": "sa", "password": "${MSSQL_SA_PASSWORD}"}'
+    AIRFLOW_CONN_GOOGLE_CLOUD_DEFAULT: '{"conn_type": "google_cloud_platform", "extra": {"key_path": "/opt/airflow/secrets/gcp-key.json", "project": "${GCP_PROJECT_ID:-wabash-analytics}"}}'
+    GCP_PROJECT_ID: ${GCP_PROJECT_ID:-wabash-analytics}
+    WABASH_GCS_BUCKET: ${WABASH_GCS_BUCKET:-}
+    WABASH_SIMULATE_SOURCE: ${WABASH_SIMULATE_SOURCE:-true}
+  volumes:
+    - ./airflow/dags:/opt/airflow/dags
+    - airflow_logs:/opt/airflow/logs
+    - ./generator:/opt/wabash/generator:ro
+    - ./sql:/opt/wabash/sql:ro
+    - tick_exchange:/opt/wabash/tick
+    # The service-account key stays outside the repo; .env says where.
+    - ${GCP_KEY_FILE:?Set GCP_KEY_FILE in .env to your service-account key path}:/opt/airflow/secrets/gcp-key.json:ro
+  depends_on: &airflow-depends
+    airflow-postgres:
+      condition: service_healthy
+    airflow-init:
+      condition: service_completed_successfully
+
 services:
   sqlserver:
     image: mcr.microsoft.com/mssql/server:2022-latest
@@ -6,7 +51,6 @@ services:
     environment:
       ACCEPT_EULA: "Y"
       MSSQL_PID: "Developer"
-      # Read from the .env file next to this file (never commit .env)
       MSSQL_SA_PASSWORD: ${MSSQL_SA_PASSWORD}
     ports:
       - "1433:1433"
@@ -15,6 +59,75 @@ services:
       - sqlserver_data:/var/opt/mssql
       # The sql/ folder is visible inside the container at /sql (read-only)
       - ./sql:/sql:ro
+      # Daily tick CSVs: written by Airflow's simulate task or scripts\load_tick.ps1,
+      # read by sql/load/apply_tick.sql
+      - tick_exchange:/tmp/wabash_tick
+
+  airflow-postgres:
+    # Airflow's own metadata database (DAG runs, task states). Not project data.
+    image: postgres:16
+    environment:
+      POSTGRES_USER: airflow
+      POSTGRES_PASSWORD: airflow
+      POSTGRES_DB: airflow
+    volumes:
+      - airflow_postgres:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "airflow"]
+      interval: 10s
+      retries: 5
+      start_period: 5s
+    restart: unless-stopped
+
+  airflow-init:
+    <<: *airflow-common
+    # Runs once: creates or upgrades Airflow's metadata database, and lets the
+    # airflow user write to the log and tick volumes.
+    user: "0:0"
+    entrypoint: /bin/bash
+    command:
+      - -c
+      - |
+        chown -R 50000:0 /opt/airflow/logs /opt/wabash/tick
+        chmod 775 /opt/wabash/tick
+        exec /entrypoint airflow version
+    environment:
+      <<: *airflow-env
+      _AIRFLOW_DB_MIGRATE: "true"
+    depends_on:
+      airflow-postgres:
+        condition: service_healthy
+    restart: "no"
+
+  airflow-apiserver:
+    <<: *airflow-common
+    command: api-server
+    ports:
+      - "127.0.0.1:8080:8080"
+    healthcheck:
+      test: ["CMD", "curl", "--fail", "http://localhost:8080/api/v2/monitor/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 30s
+    restart: unless-stopped
+
+  airflow-scheduler:
+    <<: *airflow-common
+    command: scheduler
+    depends_on:
+      <<: *airflow-depends
+      airflow-apiserver:
+        condition: service_healthy
+    restart: unless-stopped
+
+  airflow-dag-processor:
+    <<: *airflow-common
+    command: dag-processor
+    restart: unless-stopped
 
 volumes:
   sqlserver_data:
+  tick_exchange:
+  airflow_postgres:
+  airflow_logs:
